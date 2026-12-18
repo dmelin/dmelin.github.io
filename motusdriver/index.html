@@ -1088,11 +1088,11 @@ function finishOrder(){
   $('nextBtn').onclick=nextOrder;
   sfx.finish();
 }
-function gameOver(){
-  state='over'; marker.visible=false; setScreech(0);
+function gameOver(busted){
+  state='over'; marker.visible=false; setScreech(0); T.v=0;
   $('resCard').innerHTML=`
-    <h2>⛽ Game over</h2>
-    <div class="sub">The truck ran out of gas</div>
+    <h2>${busted?'🚔 Busted!':'⛽ Game over'}</h2>
+    <div class="sub">${busted?'The police caught you — off to jail':'The truck ran out of gas'}</div>
     <table>
       <tr><td>Coins</td><td style="color:#ffd24a">${coins.toLocaleString()} ¢</td></tr>
       <tr><td>Orders delivered</td><td>${delivered}</td></tr>
@@ -1102,11 +1102,12 @@ function gameOver(){
   $('nextBtn').onclick=restartGame;
   if(ac()) { const t=AC.currentTime; tone(330,t,.35,'sawtooth',.08,{f2:110,lp:900}); tone(220,t+.3,.6,'sawtooth',.08,{f2:55,lp:700}); }
 }
+let bustGrace=0;
 function restartGame(){
   if(state!=='over') return;
   $('result').classList.remove('show');
   coins=0; delivered=0; localStorage.setItem('motus_coins',0); localStorage.setItem('motus_delivered',0);
-  fuel=100; emptyT=0; damage=0; endChases();
+  fuel=100; emptyT=0; damage=0; endChases(); bustGrace=4;
   const p=snapToRoad(S/2,S/2); T.x=p.x; T.z=p.z; T.h=Math.atan2(p.dx,p.dz); T.v=0; T.steer=0;
   state='driving'; newOrder();
 }
@@ -1290,7 +1291,7 @@ function extendCar(c){
     opts.push(w); const [f2x,f2z]=_dir(c.n,w); if(f1x*f2x+f1z*f2z>0.9) opts.push(w,w);
   }
   let w=opts[Math.floor(Math.random()*opts.length)];
-  if(c.chase&&opts.length>1&&Math.random()<0.62){          // pursuit: usually take the turn that heads towards the truck, sometimes not
+  if(c.chase&&opts.length>1&&Math.random()<0.8){          // pursuit: usually take the turn that heads towards the truck, sometimes not
     let bd=1e9; for(const o of opts){ const d=Math.hypot(nodes[o].x-T.x,nodes[o].z-T.z); if(d<bd){bd=d;w=o;} }
   }
   c.queue.push(crossSeg(c.from,c.n,w));
@@ -1300,7 +1301,7 @@ function extendCar(c){
 const cars=[];
 /* ---------- police: the nearest car to an explosion turns on its siren and chases the truck (clumsily) ---------- */
 const barMats=()=>[new THREE.MeshBasicMaterial({color:0x4a1010}),new THREE.MeshBasicMaterial({color:0x103060})];
-function makePolice(c){
+function paintPolice(c){
   const u=c.mesh.userData, g=c.mesh.children[0], van=u.van;
   u.base.setHex(0xeef2f6); u.mat.color.copy(u.base).lerp(SCORCH,clamp(c.dmg/c.hp,0,1)*0.85);
   if(!c.bar){
@@ -1310,16 +1311,24 @@ function makePolice(c){
     const r=new THREE.Mesh(new THREE.BoxGeometry(.55,.18,.35),mr), b=new THREE.Mesh(new THREE.BoxGeometry(.55,.18,.35),mb);
     r.position.set(-.45,by,bz); b.position.set(.45,by,bz); g.add(r,b); c.bar={r,b};
   }
-  c.chase=true; c.baseV=c.baseV||c.maxV; c.maxV=rr(17,20); c.seed=Math.random()*10;
+  c.police=true; c.chase=false;
 }
-function dispatchPolice(x,z,from){
+function startChase(c){
+  if(c.chase||c.dead) return;
+  c.chase=true; c.baseV=c.baseV||c.maxV; c.maxV=rr(22,26); c.seed=Math.random()*10;
+}
+const policeQ=[], NPOLICE=5;
+function activateAllPolice(){ let n=0; for(const o of cars) if(o.police&&!o.dead&&!o.free&&!o.chase){ startChase(o); n++; } return n; }
+function dispatchPolice(x,z,from){                   // the police car closest to the blast switches its siren on
   let best=null, bd=1e9;
-  for(const o of cars){ if(o===from||o.dead||o.free||o.chase) continue; const d=Math.hypot(o.x-x,o.z-z); if(d<bd){bd=d;best=o;} }
-  if(best){ makePolice(best); toast('🚨 Police are after you!','#4aa3ff'); }
+  for(const o of cars){ if(o===from||!o.police||o.dead||o.free||o.chase) continue; const d=Math.hypot(o.x-x,o.z-z); if(d<bd){bd=d;best=o;} }
+  if(best){ startChase(best); toast('🚨 Police are after you!','#4aa3ff'); }
 }
 function endChases(){
   let n=0;
   for(const c of cars) if(c.chase){ c.chase=false; c.maxV=c.baseV||c.maxV; n++;
+    if(!c.free){ const p=snapToRoad(c.x,c.z), fwd=Math.sin(c.h)*p.dx+Math.cos(c.h)*p.dz>=0, a=fwd?p.A:p.B, b=fwd?p.B:p.A;
+      const sg=straightSeg(a,b); c.from=a; c.n=b; c.queue=[sg]; c.s=clamp(fwd?p.t:p.len-p.t,0,sg.len-.5); c.v=Math.min(c.v,c.maxV); extendCar(c); }
     if(c.bar){ c.bar.r.material.color.setHex(0x3a1010); c.bar.b.material.color.setHex(0x102040); } }
   return n;
 }
@@ -1352,7 +1361,7 @@ function spawnOne(minPlayerDist,offscreen){
   }
   return false;
 }
-function spawnTraffic(){ while(cars.length<NCARS && spawnOne(25)); }
+function spawnTraffic(){ while(cars.length<NCARS && spawnOne(25)); shuffle(cars).slice(0,NPOLICE).forEach(paintPolice); }
 
 /* ---------- damage ---------- */
 function carSpeed(o){ return o.free?Math.hypot(o.vx,o.vz):Math.abs(o.v); }
@@ -1496,7 +1505,7 @@ function updateFree(c,dt){
     if(o===c||o.dead||Math.abs(o.y-c.y)>2) continue;
     const dx=o.x-c.x, dz=o.z-c.z, d=Math.hypot(dx,dz);
     if(d>=2.8||d<1e-3) continue;
-    const nx=dx/d, nz=dz/d; if(!o.dead){ const ds=sp+carSpeed(o); addDamage(c,ds); addDamage(o,ds); } o.x+=nx*(2.8-d)*0.5; o.z+=nz*(2.8-d)*0.5;
+    const nx=dx/d, nz=dz/d; if(!o.dead){ const ds=sp+carSpeed(o); if(c.byPlayer||o.byPlayer) c.byPlayer=o.byPlayer=true; addDamage(c,ds); addDamage(o,ds); } o.x+=nx*(2.8-d)*0.5; o.z+=nz*(2.8-d)*0.5;
     if(!o.free) makeWreck(o,nx*sp*0.8+c.vx*0.3,nz*sp*0.8+c.vz*0.3,sp*0.7);
     else { o.vx+=c.vx*0.6; o.vz+=c.vz*0.6; }
     c.vx*=0.5; c.vz*=0.5;
@@ -1505,7 +1514,7 @@ function updateFree(c,dt){
   c.mesh.position.set(c.x,c.y+0.9+terrainH(c.x,c.z),c.z);
   c.mesh.rotation.set(c.pitch,c.h,c.roll,'YXZ');
 }
-function killCar(c){ explodeCar(c); removeCar(c); respawnQ.push(clk+10+Math.random()*5); }
+function killCar(c){ if(c.police&&c.byPlayer&&activateAllPolice()) toast('🚨 You took out a police car — all units after you!','#ff5a4a'); explodeCar(c); removeCar(c); respawnQ.push(clk+10+Math.random()*5); }
 function removeCar(c){ scene.remove(c.mesh); c.mesh.userData.mat.dispose(); cars.splice(cars.indexOf(c),1); }
 
 let lastHonk=0, beepT=0;
@@ -1515,11 +1524,13 @@ function updateTraffic(dt,now){
     if(c.dead){ killCar(c); continue; }
     if(c.chase&&c.bar){ const ph=Math.floor(clk*7+c.seed)%2; c.bar.r.material.color.setHex(ph?0xff2a2a:0x4a1010); c.bar.b.material.color.setHex(ph?0x103060:0x3a8cff); }
     if(c.free){ updateFree(c,dt); if(c.rest>5||c.age>25) removeCar(c); continue; }
+    if(c.chase){ chaseStep(c,dt,now); continue; }
     const sg=c.queue[0];
     let tgt=c.maxV*(sg.turn?0.55:1);
-    if(c.chase) tgt*=1+0.18*Math.sin(clk*1.1+c.seed);
+    if(c.chase) tgt*=sg.turn?1.1:1+0.15*Math.sin(clk*1.1+c.seed);
     if(c.hit>0){c.hit-=dt;tgt=0}
     if(c.ghost>0) c.ghost-=dt;
+    if(bustGrace>0) bustGrace-=dt/Math.max(1,cars.length);
     const fx=Math.sin(c.h), fz=Math.cos(c.h), rx_=-fz, rz_=fx, gap=7+c.v*0.9;
     let byAI=false;
     const look=(ox,oz,w,ai)=>{
@@ -1531,14 +1542,14 @@ function updateTraffic(dt,now){
     };
     if(c.ghost<=0) for(const o of cars) if(o!==c) look(o.x,o.z,2.1,true);
     const ps=Math.sin(T.h), pc=Math.cos(T.h);
-    for(const off of [-2.5,0,2.5]) look(T.x+ps*off,T.z+pc*off,2.5,false);
+    if(!c.chase) for(const off of [-2.5,0,2.5]) look(T.x+ps*off,T.z+pc*off,2.5,false);   // chasers don't brake for the truck
     c.honkCool=(c.honkCool||0)-dt;
     const pd=Math.hypot(T.x-c.x,T.z-c.z);
     if(state==='driving'&&!c.chase&&c.honkCool<=0&&now-lastHonk>400){
       if(pd<8&&Math.abs(T.v)>5){ honkCar(c,pd); c.honkCool=3+Math.random()*2; lastHonk=now; }
     }
     if(byAI&&tgt<0.5){ c.blockT+=dt; if(c.blockT>2.5){c.ghost=2.5;c.blockT=0} } else c.blockT=Math.max(0,c.blockT-dt);
-    c.v+=clamp(tgt-c.v,-22*dt,(c.chase?11:7)*dt);
+    c.v+=clamp(tgt-c.v,-22*dt,(c.chase?14:7)*dt);
     c.s+=c.v*dt;
     while(c.s>=c.queue[0].len&&c.queue.length){
       c.s-=c.queue[0].len; c.queue.shift();
@@ -1554,7 +1565,46 @@ function updateTraffic(dt,now){
   updateParts(dt); updatePops(dt); updateSplash(dt);
   // exploded cars come back 10-15 s later, somewhere off-screen
   for(let i=respawnQ.length-1;i>=0;i--) if(respawnQ[i]<=clk&&spawnOne(30,true)) respawnQ.splice(i,1);
-  if(cars.length+respawnQ.length<NCARS) spawnOne(45,true);
+  for(let i=policeQ.length-1;i>=0;i--) if(policeQ[i]<=clk&&spawnOne(30,true)){ paintPolice(cars[cars.length-1]); policeQ.splice(i,1); }
+  { let np=policeQ.length; for(const c of cars) if(c.police) np++; if(np<NPOLICE) policeQ.push(clk+5+Math.random()*3); }   // always keep five police cars on the map
+  if(cars.length+respawnQ.length+policeQ.length<NCARS) spawnOne(45,true);
+}
+
+/* police in pursuit ignore lanes, signals and other traffic: they steer straight at the truck (a bit sloppily) */
+function chaseStep(c,dt,now){
+  const tx=T.x+Math.sin(T.h)*T.v*0.35+Math.sin(clk*0.9+c.seed)*9, tz=T.z+Math.cos(T.h)*T.v*0.35+Math.cos(clk*0.7+c.seed*1.7)*9;   // wobbly aim
+  let want=Math.atan2(tx-c.x,tz-c.z);
+  const blocked=(a,dd)=>{ const px=c.x+Math.sin(a)*dd, pz=c.z+Math.cos(a)*dd; for(const w of colliders){ if(w.lamp) continue; if(pushOut(w,px,pz,2.4)) return true; } return false; };
+  c.aT=(c.aT||0)-dt;
+  if(c.aT<=0){                                                         // look ahead for buildings and steer round them
+    c.aT=0.25; c.off=0;
+    const dir=Math.hypot(tx-c.x,tz-c.z)<14?[0]:[0,.5,-.5,1,-1,1.5,-1.5,2.1,-2.1,3.14];
+    const pref=c.avoid||1; const order=dir.map(o=>o*pref);
+    for(const o of order){ if(!blocked(want+o,5)&&!blocked(want+o,11)){ c.off=o; break; } c.off=order[order.length-1]; }
+    if(c.off) c.avoid=Math.sign(c.off)||c.avoid;
+  }
+  want+=c.off||0;
+  let err=want-c.h; err=Math.atan2(Math.sin(err),Math.cos(err));
+  const turn=clamp(err,-1,1)*(1.5+c.v*0.05);                          // limited turn rate -> wide swings
+  c.h+=turn*dt;
+  let tgt=c.maxV*(1+0.12*Math.sin(clk*1.3+c.seed))*(1-0.45*Math.min(1,Math.abs(err)/1.6));
+  if(c.hit>0){ c.hit-=dt; tgt=0; }
+  c.v+=clamp(tgt-c.v,-24*dt,12*dt);
+  c.x+=Math.sin(c.h)*c.v*dt; c.z+=Math.cos(c.h)*c.v*dt;
+  for(const w of colliders){                                           // buildings, walls, trees: slide / bump
+    const q=pushOut(w,c.x,c.z,1.7); if(!q) continue;
+    if(w.lamp){ if(c.v>3) knockLamp(w.lamp,Math.sin(c.h),Math.cos(c.h),c.v); continue; }
+    c.x+=q[0]*q[2]; c.z+=q[1]*q[2];
+    const vn=c.v*(Math.sin(c.h)*q[0]+Math.cos(c.h)*q[1]);
+    if(vn<-2){ c.v*=0.55; c.wob=Math.min(1.2,c.wob+0.5); }
+  }
+  for(const o of cars){ if(o===c||o.dead) continue; const dx=o.x-c.x, dz=o.z-c.z, d=Math.hypot(dx,dz);   // shove other cars out of the way
+    if(d<3.4&&d>1e-3&&!o.free&&!o.chase){ o.x+=dx/d*(3.4-d)*0.7; o.z+=dz/d*(3.4-d)*0.7; o.v*=0.7; o.hit=.8; } }
+  c.wob=Math.max(0,c.wob-dt*1.2);
+  const fx_=Math.sin(c.h), fz_=Math.cos(c.h), hf=terrainH(c.x+fx_*1.4,c.z+fz_*1.4), hb=terrainH(c.x-fx_*1.4,c.z-fz_*1.4);
+  c.mesh.position.set(c.x,0.9+(hf+hb)/2,c.z); c.slope=-Math.atan2(hf-hb,2.8);
+  c.mesh.rotation.set(c.slope,c.h,Math.sin(now/40)*c.wob*0.12,'YXZ');
+  if(bustGrace>0) bustGrace-=dt/Math.max(1,cars.length);
 }
 
 function collideTraffic(){
@@ -1569,13 +1619,14 @@ function collideTraffic(){
         const px=T.x+Math.sin(T.h)*off, pz=T.z+Math.cos(T.h)*off;
         let dx=px-cx, dz=pz-cz, d=Math.hypot(dx,dz); const Rr=CR+1.1;
         if(d>=Rr) continue;
+        if(c.police&&!wasFree&&state==='driving'&&bustGrace<=0){ sfx.crash(1); shake=1; gameOver(true); return; }
         if(d<1e-4){dx=1;dz=0;d=1} else {dx/=d;dz/=d}
         const pen=Rr-d;
         const pvx=Math.sin(T.h)*T.v, pvz=Math.cos(T.h)*T.v;
         const into=-((pvx-cvx)*dx+(pvz-cvz)*dz);
         if(c.free){ T.x+=dx*pen*0.5; T.z+=dz*pen*0.5; } else { T.x+=dx*pen; T.z+=dz*pen; }
         if(into>0){
-          if(into>0.8) addDamage(c,Math.abs(T.v)+carSpeed(c));
+          if(into>0.8){ c.byPlayer=true; addDamage(c,Math.abs(T.v)+carSpeed(c)); }
           if(Math.abs(T.v)>0.01) T.v*=1-(c.free||into>3.5?0.35:0.6)*clamp(into/Math.abs(T.v),0,1);
           if(c.free){
             c.vx+=-dx*into*0.9+(pvx-c.vx)*0.1; c.vz+=-dz*into*0.9+(pvz-c.vz)*0.1;
@@ -1835,7 +1886,7 @@ resize();
 spawnTraffic();
 newOrder();
 requestAnimationFrame(frame);
-window.__game={dispatchPolice,endChases,knockLamp,lampRecs:()=>lampRecs,terrainH,snap:snapToRoad,nodes,blocks,boxes,colliders,pushOut,groundH,addDamage,explodeCar,respawnQ,get fuel(){return fuel},set fuel(v){fuel=v},get clk(){return clk},getEng:()=>eng,sfx,honkCar,setScreech,cars,truck,sus,T,get order(){return order},get state(){return state},keys,sites,roadDist,completeStop};
+window.__game={policeQ,activateAllPolice,dispatchPolice,endChases,knockLamp,lampRecs:()=>lampRecs,terrainH,snap:snapToRoad,nodes,blocks,boxes,colliders,pushOut,groundH,addDamage,explodeCar,respawnQ,get fuel(){return fuel},set fuel(v){fuel=v},get clk(){return clk},getEng:()=>eng,sfx,honkCar,setScreech,cars,truck,sus,T,get order(){return order},get state(){return state},keys,sites,roadDist,completeStop};
 </script>
 </body>
 </html>
