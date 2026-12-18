@@ -141,7 +141,7 @@
   </div>
 </div>
 
-<div id="help" class="glass"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows drive · <kbd>Space</kbd> handbrake · <kbd>M</kbd> map · <kbd>P</kbd> phone · <kbd>N</kbd> sound · <kbd>L</kbd> day/night · <kbd>R</kbd> back on road · scroll to zoom</div>
+<div id="help" class="glass"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows drive · <kbd>Space</kbd> handbrake · <kbd>M</kbd> map · <kbd>P</kbd> phone · <kbd>N</kbd> sound · <kbd>R</kbd> back on road · scroll to zoom</div>
 
 <div id="mapOv">
   <div id="mapWrap"><canvas id="mapCv"></canvas></div>
@@ -219,8 +219,8 @@ const E = ROAD/2, FAR = 600, RR = 10, RB = 8, ISLAND = 4.4;   // roundabout radi
 const NN = N+1;
 const TPH=[0,1,2,3].map(()=>rnd()*TAU);
 function terrainH(x,z){                                   // rolling hills, flat towards the city wall
-  const e=Math.min(x,S-x,z,S-z), t=clamp(e/70,0,1), fade=t*t*(3-2*t);
-  return fade*(5*Math.sin(x/95+TPH[0]+1.2*Math.sin(z/160+TPH[1]))+3.6*Math.sin(z/80+TPH[2]+x/210)+1.8*Math.sin((x+z)/46+TPH[3]));
+  const e=Math.min(x,S-x,z,S-z), t=clamp(e/90,0,1), fade=t*t*(3-2*t);
+  return fade*(9.5*Math.sin(x/120+TPH[0]+1.2*Math.sin(z/200+TPH[1]))+7*Math.sin(z/100+TPH[2]+x/260)+3.4*Math.sin((x+z)/58+TPH[3]));
 }
 function terrainN(x,z){
   const hx=(terrainH(x+1,z)-terrainH(x-1,z))/2, hz=(terrainH(x,z+1)-terrainH(x,z-1))/2, l=Math.hypot(hx,1,hz);
@@ -625,7 +625,7 @@ scene.add(sun, sun.target);
 
   // hedge around the city
   const hm = new THREE.MeshStandardMaterial({color:0x2f6b3a,roughness:1});
-  const hedge=(x0,x1,z0,z1)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(x1-x0,1.6,z1-z0),hm);m.position.set((x0+x1)/2,.8,(z0+z1)/2);m.receiveShadow=true;scene.add(m)};
+  const hedge=(x0,x1,z0,z1)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(x1-x0,1.6,z1-z0),hm);m.position.set((x0+x1)/2,.8,(z0+z1)/2);m.castShadow=m.receiveShadow=true;scene.add(m)};
   hedge(-E-4,-E,-E-4,S+E+4); hedge(S+E,S+E+4,-E-4,S+E+4);
   hedge(-E,S+E,-E-4,-E);     hedge(-E,S+E,S+E,S+E+4);
 }
@@ -673,7 +673,7 @@ function slabGeo(poly){                                  // terrain-following sl
   for(const n of roundabouts){
     const hT=terrainH(n.x,n.z), c=new THREE.Mesh(new THREE.CylinderGeometry(ISLAND+.35,ISLAND+.35,1.4,28),curbM); c.position.set(n.x,hT-.15,n.z); c.receiveShadow=true;
     const gI=new THREE.Mesh(new THREE.CylinderGeometry(ISLAND,ISLAND,1.5,28),grassM); gI.position.set(n.x,hT-.12,n.z); gI.receiveShadow=true;
-    const t=new THREE.Mesh(new THREE.BoxGeometry(2.6,4.2,2.6),treeM); t.position.set(n.x,hT+3.2,n.z);
+    const t=new THREE.Mesh(new THREE.BoxGeometry(2.6,4.2,2.6),treeM); t.position.set(n.x,hT+3.2,n.z); t.castShadow=true;
     scene.add(c,gI,t);
   }
 }
@@ -683,7 +683,7 @@ const bMats={}, bMat=c=>bMats[c]||(bMats[c]=new THREE.MeshStandardMaterial({colo
 for(const b of boxes){
   const sh=new THREE.Shape(); b.outline.forEach(([x,z],k)=>k?sh.lineTo(x,-z):sh.moveTo(x,-z));
   const geo=new THREE.ExtrudeGeometry(sh,{depth:1,bevelEnabled:false}); geo.rotateX(-Math.PI/2);
-  b.mesh=new THREE.Mesh(geo,bMat(b.color)); b.mesh.receiveShadow=true; scene.add(b.mesh);
+  b.mesh=new THREE.Mesh(geo,bMat(b.color)); b.mesh.castShadow=b.mesh.receiveShadow=true; scene.add(b.mesh);
 }
 const YAXIS=new THREE.Vector3(0,1,0), _mat4=new THREE.Matrix4(), _qq=new THREE.Quaternion(), _pp=new THREE.Vector3(), _ss=new THREE.Vector3();
 let roofMesh=null;
@@ -714,7 +714,7 @@ function partsGeo(parts){
   return g;
 }
 const propMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.8});
-function instanced(geo,mat,list,shadow=false){
+function instanced(geo,mat,list,shadow=true){
   const im=new THREE.InstancedMesh(geo,mat,Math.max(1,list.length)); im.count=list.length;
   list.forEach((o,k)=>{ _qq.setFromAxisAngle(YAXIS,o.yaw||0); _pp.set(o.x,o.y,o.z); _ss.setScalar(o.s||1); _mat4.compose(_pp,_qq,_ss); im.setMatrixAt(k,_mat4); });
   im.castShadow=shadow; im.receiveShadow=true; scene.add(im); return im;
@@ -803,10 +803,10 @@ function updateLamps(dt){
     }
   }
   const unit=new THREE.BoxGeometry(1,1,1), umat=new THREE.MeshStandardMaterial({roughness:.8});
-  roofMesh=new THREE.InstancedMesh(unit,umat,Math.max(1,roof.length)); roofMesh.receiveShadow=true;
+  roofMesh=new THREE.InstancedMesh(unit,umat,Math.max(1,roof.length)); roofMesh.castShadow=roofMesh.receiveShadow=true;
   { const c=new THREE.Color(); roof.forEach((o,k)=>roofMesh.setColorAt(k,c.set(o.c))); }
   scene.add(roofMesh); boxes.forEach(setBox);
-  const dm=new THREE.InstancedMesh(unit,umat,Math.max(1,doors.length)); dm.count=doors.length; dm.receiveShadow=true;
+  const dm=new THREE.InstancedMesh(unit,umat,Math.max(1,doors.length)); dm.count=doors.length; dm.castShadow=dm.receiveShadow=true;
   { const c=new THREE.Color(); doors.forEach((o,k)=>{ _qq.setFromAxisAngle(YAXIS,o.yaw); _pp.set(o.x,o.y,o.z); _ss.set(o.w,o.hh,o.d); _mat4.compose(_pp,_qq,_ss); dm.setMatrixAt(k,_mat4); dm.setColorAt(k,c.set(o.c)); }); }
   scene.add(dm);
   window.__props.roof=roof.length; window.__props.doors=doors.length/2;
@@ -1122,7 +1122,6 @@ addEventListener('keydown',e=>{
   if(e.code==='KeyM'){ if(state==='driving') openMap(); else if(state==='map') closeMap(); }
   if(e.code==='Escape'&&state==='map') closeMap();
   if(e.code==='KeyP') $('phone').classList.toggle('hidden');
-  if(e.code==='KeyL'){ nightT=nightT?0:1; localStorage.setItem('motus_night',nightT); toast(nightT?'Night':'Day','#4aa3ff'); }
   if(e.code==='KeyN'){ muted=!muted; if(ac()) master.gain.value=muted?0:0.9; toast(muted?'Sound off':'Sound on','#4aa3ff'); }
   if(e.code==='Enter'&&state==='result') nextOrder();
   if(e.code==='Enter'&&state==='over') restartGame();
@@ -1231,7 +1230,7 @@ function makeCar(color){
   if(Math.random()<0.25){ add(gVan,m,0,1.35,0); add(gShield,glass,0,1.65,2.42); }
   else { add(gBody,m,0,0.85,0); add(gCab,glass,0,1.62,-0.2).castShadow=false; }
   for(const z of [-1.4,1.4]){const w=add(gAxle,dark,0,0.42,z); w.rotation.z=Math.PI/2; w.castShadow=false}
-  const van=g.children[0].geometry===gVan; outer.userData.vol=van?2.1*1.7*4.8:2*.85*4.2+1.8*.75*2.1; outer.userData.base=new THREE.Color(color); applyRT(m);
+  const van=g.children[0].geometry===gVan; outer.userData.vol=van?2.1*1.7*4.8:2*.85*4.2+1.8*.75*2.1; outer.userData.base=new THREE.Color(color);
   g.position.y=-0.9; outer.add(g); outer.userData.mat=m;   // pivot in the car's middle so it tumbles naturally
   return outer;
 }
@@ -1365,6 +1364,26 @@ function updatePops(dt){
     p.el.style.left=((_sv.x*.5+.5)*innerWidth)+'px'; p.el.style.top=((-_sv.y*.5+.5)*innerHeight)+'px';
   }
 }
+const boomLights=[0,1,2].map(()=>{ const l=new THREE.PointLight(0xffa030,0,70,1.4); scene.add(l); return {l,t:9}; });
+const glowTex=(()=>{ const c=document.createElement('canvas'); c.width=c.height=128; const g=c.getContext('2d'), gr=g.createRadialGradient(64,64,0,64,64,64);
+  gr.addColorStop(0,'rgba(255,240,150,1)'); gr.addColorStop(.35,'rgba(255,150,40,.75)'); gr.addColorStop(1,'rgba(255,90,20,0)'); g.fillStyle=gr; g.fillRect(0,0,128,128); return new THREE.CanvasTexture(c); })();
+const boomGlows=[0,1,2].map(()=>{ const g=new THREE.PlaneGeometry(1,1); g.rotateX(-Math.PI/2);
+  const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({map:glowTex,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,fog:false})); m.visible=false; m.renderOrder=4; scene.add(m); return m; });
+let boomIdx=0; const BOOM_LIFE=0.95;
+function lightSplash(x,y,z){                      // warm yellow/orange flash + glow pool on the ground
+  const i=boomIdx++%3, L=boomLights[i], g=boomGlows[i], gh=terrainH(x,z), n=terrainN(x,z);
+  L.t=0; L.l.position.set(x,y+2.5,z);
+  g.position.set(x,gh+0.5,z); g.quaternion.setFromUnitVectors(YAXIS,_ss.set(n[0],n[1],n[2])); g.visible=true;
+}
+function updateSplash(dt){
+  for(let i=0;i<3;i++){
+    const L=boomLights[i], g=boomGlows[i];
+    if(L.t>=BOOM_LIFE){ L.l.intensity=0; g.visible=false; continue; }
+    L.t+=dt; const k=clamp(L.t/BOOM_LIFE,0,1), f=(1-k)*(1-k);
+    L.l.intensity=420*f; L.l.color.setHex(k<.25?0xffe27a:0xff8a22);
+    g.scale.setScalar(14+k*34); g.material.opacity=Math.min(1,f*1.3);
+  }
+}
 const BOOMS=['BOOM!','KABOOM!','BANG!','KAPOW!','BLAM!'];
 function explodeCar(c){
   const x=c.x, y=terrainH(c.x,c.z)+c.y+1.2, z=c.z, R=Math.random, dist=Math.hypot(T.x-x,T.z-z);
@@ -1387,6 +1406,7 @@ function explodeCar(c){
     const a=R()*TAU, sp=5+R()*11;
     emit(x,y,z, Math.cos(a)*sp, 7+R()*9, Math.sin(a)*sp, .25+R()*.25, .2, 1.3+R()*.8, 0x2a2623, 0x151311, {drag:.3,g:26});
   }
+  lightSplash(x,y,z);
   shake=Math.max(shake,clamp(1-dist/60,0,.9));
   sfx.boom(clamp(1.1-dist/120,.35,1),clamp((x-T.x)/40,-1,1));
 }
@@ -1489,7 +1509,7 @@ function updateTraffic(dt,now){
     c.mesh.rotation.set(c.slope,c.h,Math.sin(now/40)*c.wob*0.12,'YXZ');
   }
   // keep the city populated: replace removed wrecks away from the player
-  updateParts(dt); updatePops(dt);
+  updateParts(dt); updatePops(dt); updateSplash(dt);
   // exploded cars come back 10-15 s later, somewhere off-screen
   for(let i=respawnQ.length-1;i>=0;i--) if(respawnQ[i]<=clk&&spawnOne(30,true)) respawnQ.splice(i,1);
   if(cars.length+respawnQ.length<NCARS) spawnOne(45,true);
@@ -1759,7 +1779,6 @@ function frame(now){
   camera.position.copy(camTarget).add(camOff); camera.position.y+=sh;
   camera.lookAt(camTarget);
   sun.position.set(camTarget.x-50,camTarget.y+90,camTarget.z+30); sun.target.position.copy(camTarget);
-  updateRT(dt);
   setScreech(state==='driving'?screechLevel:0);
   setEngine(dt,T.v,state==='driving'&&(keys.KeyW||keys.ArrowUp)?1:0,state!=='map');
   // reversing beeper: beep ... beep ... beep while rolling backwards
@@ -1770,119 +1789,11 @@ function frame(now){
 }
 
 
-/* ============================================================
-   RAY-MARCHED LIGHTING
-   The city is baked into a top-down height map; fragment shaders then march rays through it:
-   sun shadows (soft penumbra), lamp-post light pools and truck headlights, all occluded by the real geometry.
-============================================================ */
-const RT_NL=24, HM_SIZE=2048, HM_X0=-24, HM_Z0=-24, HM_W=S+48, HM_TOP=90, HM_NEAR=0.1, HM_FAR=150;
-const rtU={
-  uHmap:{value:null}, uHbox:{value:new THREE.Vector4(HM_X0,HM_Z0,HM_W,0)}, uHpar:{value:new THREE.Vector4(HM_TOP,HM_NEAR,HM_FAR-HM_NEAR,0)},
-  uSunDir:{value:new THREE.Vector3(-50,90,30).normalize()}, uNight:{value:0},
-  uLamp:{value:Array.from({length:RT_NL},()=>new THREE.Vector4())},
-  uSpotP:{value:[new THREE.Vector3(),new THREE.Vector3()]}, uSpotD:{value:[new THREE.Vector4(),new THREE.Vector4()]},
-};
-const RT_DECL=`
-varying vec3 vWPos;
-#define RT_NL 24
-uniform sampler2D uHmap; uniform vec4 uHbox; uniform vec4 uHpar; uniform vec3 uSunDir; uniform float uNight;
-uniform vec4 uLamp[RT_NL]; uniform vec3 uSpotP[2]; uniform vec4 uSpotD[2];
-float rtH(vec2 xz){
-  vec2 uv=(xz-uHbox.xy)/uHbox.z;
-  if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.) return -60.;
-  uv.y=1.-uv.y;
-  return uHpar.x-uHpar.y-unpackRGBAToDepth(texture2D(uHmap,uv))*uHpar.z;
-}
-float rtSun(vec3 p, vec3 n){
-  vec3 L=normalize(uSunDir);
-  if(dot(n,L)<=0.) return 0.;
-  p+=n*0.35; float res=1.0, t=0.7;
-  for(int i=0;i<26;i++){
-    vec3 q=p+L*t; float dh=q.y-rtH(q.xz);
-    if(dh<0.0){ res=0.0; break; }
-    res=min(res,5.0*dh/t);
-    t+=max(0.5,t*0.14);
-    if(t>110.) break;
-  }
-  return smoothstep(0.,1.,res);
-}
-vec3 rtLights(vec3 p, vec3 n){
-  vec3 acc=vec3(0.), q0=p+n*0.12;
-  for(int i=0;i<RT_NL;i++){
-    vec4 Lp=uLamp[i]; if(Lp.w<=0.) continue;
-    vec3 d=Lp.xyz-p; float r=length(d); if(r>34.) continue;
-    vec3 ld=d/r; float nl=dot(n,ld); if(nl<=0.) continue;
-    float vis=1.;
-    for(int s=1;s<9;s++){ vec3 x=mix(q0,Lp.xyz,float(s)/9.5); if(x.y<rtH(x.xz)){ vis=0.; break; } }
-    acc+=vec3(1.,.84,.5)*26.*nl*vis/(1.+r*r/40.)*smoothstep(34.,18.,r);
-  }
-  for(int i=0;i<2;i++){
-    vec3 d=uSpotP[i]-p; float r=length(d); if(r>42.) continue;
-    vec3 ld=d/r; float cone=dot(-ld,uSpotD[i].xyz); if(cone<uSpotD[i].w) continue;
-    float nl=dot(n,ld); if(nl<=0.) continue;
-    float vis=1.;
-    for(int s=1;s<9;s++){ vec3 x=mix(q0,uSpotP[i],float(s)/9.5); if(x.y<rtH(x.xz)){ vis=0.; break; } }
-    acc+=vec3(1.,.95,.8)*18.*nl*vis*smoothstep(uSpotD[i].w,uSpotD[i].w+.07,cone)/(1.+r*r/60.)*smoothstep(42.,26.,r);
-  }
-  return acc;
-}`;
-const RT_APPLY=`
-{
-  vec3 rtN=normalize(transpose(mat3(viewMatrix))*normal);
-  float rtS=rtSun(vWPos,rtN);
-  reflectedLight.directDiffuse*=rtS; reflectedLight.directSpecular*=rtS;
-  if(uNight>0.01) reflectedLight.directDiffuse+=diffuseColor.rgb*rtLights(vWPos,rtN)*uNight*RECIPROCAL_PI;
-}`;
-function applyRT(mat){
-  if(!mat||!mat.isMeshStandardMaterial||mat.userData.rt) return; mat.userData.rt=true;
-  mat.onBeforeCompile=sh=>{
-    for(const k in rtU) sh.uniforms[k]=rtU[k];
-    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vWPos;')
-      .replace('#include <project_vertex>','#include <project_vertex>\n{ vec4 rtp=vec4(transformed,1.0);\n#ifdef USE_INSTANCING\n rtp=instanceMatrix*rtp;\n#endif\n vWPos=(modelMatrix*rtp).xyz; }');
-    sh.fragmentShader=sh.fragmentShader.replace('#include <packing>','#include <packing>\n'+RT_DECL).replace('#include <lights_fragment_end>','#include <lights_fragment_end>\n'+RT_APPLY);
-  };
-  mat.customProgramCacheKey=()=>'rt1'; mat.needsUpdate=true;
-}
-function applyAllRT(){ scene.traverse(o=>{ if(o.material) for(const m of [].concat(o.material)) applyRT(m); }); }
-function renderHeightmap(){
-  const rt=new THREE.WebGLRenderTarget(HM_SIZE,HM_SIZE,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,generateMipmaps:false,depthBuffer:true});
-  const cam=new THREE.OrthographicCamera(-HM_W/2,HM_W/2,HM_W/2,-HM_W/2,HM_NEAR,HM_FAR);
-  cam.position.set(HM_X0+HM_W/2,HM_TOP,HM_Z0+HM_W/2); cam.up.set(0,0,-1); cam.lookAt(cam.position.x,0,cam.position.z);
-  const hide=[truck,marker,lampIM,lampHeadIM,...cars.map(c=>c.mesh),...smallProps], vis=hide.map(o=>o&&o.visible);
-  hide.forEach(o=>{ if(o) o.visible=false; });
-  const bg=scene.background; scene.background=null;
-  const old=new THREE.Color(); renderer.getClearColor(old); const oa=renderer.getClearAlpha();
-  scene.overrideMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
-  renderer.setClearColor(0xffffff,1); renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene,cam); renderer.setRenderTarget(null);
-  scene.overrideMaterial=null; renderer.setClearColor(old,oa); scene.background=bg;
-  hide.forEach((o,k)=>{ if(o) o.visible=vis[k]; });
-  rtU.uHmap.value=rt.texture; rtRT=rt;
-}
-let rtRT=null, nightT=+localStorage.getItem('motus_night')||0, night=nightT;
-const SKY_D=new THREE.Color(0x8fb8d8), SKY_N=new THREE.Color(0x0a1224);
-function updateRT(dt){
-  night+=(nightT-night)*Math.min(1,dt*1.6); rtU.uNight.value=night;
-  scene.background.copy(SKY_D).lerp(SKY_N,night);
-  hemi.intensity=1.0-0.8*night; sun.intensity=1.6*(1-night)+0.12*night;
-  if(night>0.01){
-    const cx=T.x, cz=T.z, c=[];
-    for(const l of lampRecs){ if(l.broken) continue; const d=(l.x-cx)**2+(l.z-cz)**2; if(d<8100) c.push([d,l]); }
-    c.sort((a,b)=>a[0]-b[0]);
-    const arr=rtU.uLamp.value;
-    for(let i=0;i<RT_NL;i++){ if(c[i]){ const l=c[i][1]; arr[i].set(l.hx,l.hy,l.hz,1); } else arr[i].w=0; }
-    const sh=Math.sin(T.h), ch=Math.cos(T.h), gy=terrainH(T.x,T.z)+1.3;
-    for(let i=0;i<2;i++){ const side=i?-0.9:0.9;
-      rtU.uSpotP.value[i].set(T.x+sh*3.5+ch*side, gy, T.z+ch*3.5-sh*side);
-      rtU.uSpotD.value[i].set(sh*.97,-.22,ch*.97,Math.cos(0.5)); const d=rtU.uSpotD.value[i], l=Math.hypot(d.x,d.y,d.z); d.x/=l; d.y/=l; d.z/=l; }
-  }
-}
-
 resize();
 spawnTraffic();
 newOrder();
-applyAllRT(); renderHeightmap();
 requestAnimationFrame(frame);
-window.__game={renderer,rtU,rtRT:()=>rtRT,knockLamp,lampRecs:()=>lampRecs,setNight:v=>{nightT=v},terrainH,snap:snapToRoad,nodes,blocks,boxes,colliders,pushOut,groundH,addDamage,explodeCar,respawnQ,get fuel(){return fuel},set fuel(v){fuel=v},get clk(){return clk},getEng:()=>eng,sfx,honkCar,setScreech,cars,truck,sus,T,get order(){return order},get state(){return state},keys,sites,roadDist,completeStop};
+window.__game={knockLamp,lampRecs:()=>lampRecs,terrainH,snap:snapToRoad,nodes,blocks,boxes,colliders,pushOut,groundH,addDamage,explodeCar,respawnQ,get fuel(){return fuel},set fuel(v){fuel=v},get clk(){return clk},getEng:()=>eng,sfx,honkCar,setScreech,cars,truck,sus,T,get order(){return order},get state(){return state},keys,sites,roadDist,completeStop};
 </script>
 </body>
 </html>
