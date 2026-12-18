@@ -508,7 +508,7 @@ function mkPolyCol(poly){
   for(const [x,z] of poly){x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z);}
   return {poly,minx:x0,maxx:x1,minz:z0,maxz:z1};
 }
-const colliders = boxes.flatMap(b=>b.parts.map(mkPolyCol));
+const colliders = boxes.flatMap(b=>b.parts.map(pt=>{ const c=mkPolyCol(pt); c.bld=b; return c; }));
 for(const n of roundabouts) colliders.push({circ:true,x:n.x,z:n.z,r:ISLAND,minx:n.x-ISLAND,maxx:n.x+ISLAND,minz:n.z-ISLAND,maxz:n.z+ISLAND});
 for(const [x0,x1,z0,z1] of [[-FAR,-E,-FAR,S+FAR],[S+E,FAR,-FAR,S+FAR],[-FAR,S+FAR,-FAR,-E],[-FAR,S+FAR,S+E,FAR]])
   colliders.push(mkPolyCol([[x0,z0],[x1,z0],[x1,z1],[x0,z1]]));
@@ -678,8 +678,24 @@ function slabGeo(poly){                                  // terrain-following sl
   }
 }
 
+// see-through circle: building/roof fragments that are in front of the truck (towards the camera) and inside a screen-space circle around it are dropped
+const holeU={uHole:{value:new THREE.Vector3(-9999,-9999,0)}, uHoleA:{value:new THREE.Vector2(1,0)}, uHoleB:{value:new THREE.Vector2(0,1)}, uHoleD:{value:1e9}};
+function applyHole(mat){
+  mat.onBeforeCompile=sh=>{
+    sh.uniforms.uHole=holeU.uHole; sh.uniforms.uHoleA=holeU.uHoleA; sh.uniforms.uHoleB=holeU.uHoleB; sh.uniforms.uHoleD=holeU.uHoleD;
+    sh.fragmentShader=sh.fragmentShader.replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
+      if(uHole.z>0.5 && vViewPosition.z<uHoleD-1.2){
+        vec2 hd=gl_FragCoord.xy-uHole.xy;
+        float det=uHoleA.x*uHoleB.y-uHoleA.y*uHoleB.x;
+        float hu=(hd.x*uHoleB.y-hd.y*uHoleB.x)/det, hv=(uHoleA.x*hd.y-uHoleA.y*hd.x)/det;
+        float hm=pow(abs(hu),4.)+pow(abs(hv),4.);                       // rounded-rectangle footprint of the truck
+        if(hm<1.){ float dth=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); if(smoothstep(.8,1.,hm)<dth) discard; }
+      }`).replace('void main() {','uniform vec3 uHole; uniform vec2 uHoleA; uniform vec2 uHoleB; uniform float uHoleD;\nvoid main() {');
+  };
+  mat.customProgramCacheKey=()=>'hole1';
+}
 // buildings: one extruded polygon mesh each (scaled in height for the cut-away)
-const bMats={}, bMat=c=>bMats[c]||(bMats[c]=new THREE.MeshStandardMaterial({color:c,roughness:.85}));
+const bMats={}, bMat=c=>bMats[c]||(bMats[c]=(()=>{ const m=new THREE.MeshStandardMaterial({color:c,roughness:.85}); applyHole(m); return m; })());
 for(const b of boxes){
   const sh=new THREE.Shape(); b.outline.forEach(([x,z],k)=>k?sh.lineTo(x,-z):sh.moveTo(x,-z));
   const geo=new THREE.ExtrudeGeometry(sh,{depth:1,bevelEnabled:false}); geo.rotateX(-Math.PI/2);
@@ -688,14 +704,34 @@ for(const b of boxes){
 const YAXIS=new THREE.Vector3(0,1,0), _mat4=new THREE.Matrix4(), _qq=new THREE.Quaternion(), _pp=new THREE.Vector3(), _ss=new THREE.Vector3();
 let roofMesh=null;
 function setBox(b){
-  b.mesh.position.y=b.y0; b.mesh.scale.y=Math.max(0.2,b.h*b.f);
+  const sy=Math.max(0.2,b.h*b.f);
+  let swx=0, swz=0;
+  if(b.sw){                                                // impact wobble: the top sways, the footprint stays put (shear about the base)
+    const sw=b.sw, s=sw.amp*Math.exp(-2.6*sw.t)*Math.sin(13*sw.t); swx=sw.dx*s; swz=sw.dz*s;
+    b.mesh.matrix.set(1,swx,0,0, 0,sy,0,b.y0, 0,swz,1,0, 0,0,0,1); b.mesh.matrixWorldNeedsUpdate=true;
+  } else { b.mesh.position.y=b.y0; b.mesh.scale.y=sy; }
   if(roofMesh&&b.roof){                                    // rooftop greeble rides on the roof, and hides when the building is cut away
-    const top=b.y0+Math.max(0.2,b.h*b.f), vis=b.f>0.97?1:0;
-    for(const r of b.roof){ _qq.setFromAxisAngle(YAXIS,r.yaw); _pp.set(r.x,top+r.hh/2,r.z); _ss.set(r.w*vis,r.hh*vis,r.d*vis); _mat4.compose(_pp,_qq,_ss); roofMesh.setMatrixAt(r.i,_mat4); }
+    const top=b.y0+sy, vis=b.f>0.97?1:0;
+    for(const r of b.roof){ _qq.setFromAxisAngle(YAXIS,r.yaw); const k=1+(r.hh>3?r.hh*0.35/b.h:0); _pp.set(r.x+swx*k,top+r.hh/2,r.z+swz*k); _ss.set(r.w*vis,r.hh*vis,r.d*vis); _mat4.compose(_pp,_qq,_ss); roofMesh.setMatrixAt(r.i,_mat4); }
     roofMesh.instanceMatrix.needsUpdate=true;
   }
 }
 boxes.forEach(setBox);
+const swaying=[], _v2=new THREE.Vector2();
+function wobbleBuilding(b,dx,dz,hit){
+  if(!b||hit<1.5) return;
+  const amp=clamp(hit*0.12,0.2,1.4), m=Math.hypot(dx,dz)||1;
+  if(b.sw&&b.sw.amp*Math.exp(-2.6*b.sw.t)>amp) return;
+  b.sw={dx:dx/m,dz:dz/m,amp,t:0};
+  if(!b.swOn){ b.swOn=true; swaying.push(b); b.mesh.matrixAutoUpdate=false; }
+}
+function updateSway(dt){
+  for(let i=swaying.length-1;i>=0;i--){
+    const b=swaying[i]; b.sw.t+=dt;
+    if(b.sw.t>3){ b.sw=null; b.swOn=false; swaying.splice(i,1); b.mesh.matrixAutoUpdate=true; b.mesh.position.set(0,b.y0,0); b.mesh.scale.set(1,Math.max(0.2,b.h*b.f),1); b.mesh.updateMatrix(); }
+    setBox(b);
+  }
+}
 
 
 /* ============================================================
@@ -789,6 +825,10 @@ function updateLamps(dt){
       const t=roofTypes[Math.floor(rnd()*roofTypes.length)], o={x,z,w:t.w,hh:t.hh,d:t.d,yaw,c:t.c,i:roof.length}; roof.push(o); mine.push(o); (b.roof||(b.roof=[])).push(o); k++;
     }
     if(b.h>18){ const o={x:b.x,z:b.z,w:.14,hh:4,d:.14,yaw,c:'#2b3138',i:roof.length}; if(pointInPoly(b.x,b.z,b.outline)){ roof.push(o); (b.roof||(b.roof=[])).push(o); } }
+    else if(b.h>9&&rnd()<0.4){                              // tall thin mast / chimney: wobbles with the building
+      const x=b.x+(rnd()-.5)*b.w*.4, z=b.z+(rnd()-.5)*b.d*.4, tall=rnd()<.5;
+      if(pointInPoly(x,z,b.outline)&&distToPoly(x,z,b.outline)>1.2){ const o=tall?{x,z,w:.16,hh:rr(6,10),d:.16,yaw,c:'#c0392b',i:roof.length}:{x,z,w:1.1,hh:rr(3,5),d:1.1,yaw,c:'#8b4a3a',i:roof.length}; roof.push(o); (b.roof||(b.roof=[])).push(o); }
+    }
     if(rnd()<0.7){                                          // entrance with an awning on a street-facing wall
       const cand=[]; for(let k=0;k<b.outline.length;k++){
         const p=b.outline[k], q=b.outline[(k+1)%b.outline.length], l=Math.hypot(q[0]-p[0],q[1]-p[1]);
@@ -802,7 +842,7 @@ function updateLamps(dt){
       }
     }
   }
-  const unit=new THREE.BoxGeometry(1,1,1), umat=new THREE.MeshStandardMaterial({roughness:.8});
+  const unit=new THREE.BoxGeometry(1,1,1), umat=new THREE.MeshStandardMaterial({roughness:.8}); applyHole(umat);
   roofMesh=new THREE.InstancedMesh(unit,umat,Math.max(1,roof.length)); roofMesh.castShadow=roofMesh.receiveShadow=true;
   { const c=new THREE.Color(); roof.forEach((o,k)=>roofMesh.setColorAt(k,c.set(o.c))); }
   scene.add(roofMesh); boxes.forEach(setBox);
@@ -1179,6 +1219,7 @@ function stepTruck(dt, canDrive){
       const dx=q[0], dz=q[1], pen=q[2]; T.x+=dx*pen; T.z+=dz*pen;
       const vx=Math.sin(T.h)*T.v, vz=Math.cos(T.h)*T.v;
       const into=-(vx*dx+vz*dz);
+      if(w.bld&&into>1.5) wobbleBuilding(w.bld,-dx,-dz,into);
       if(into>0 && Math.abs(T.v)>0.01){ T.v*=1-0.8*clamp(into/Math.abs(T.v),0,1); if(into>9) shake=0.6; if(into>3) sfx.crash(into/12); }
     }
   }
@@ -1497,6 +1538,7 @@ function updateFree(c,dt){
     if(w.lamp&&sp>3){ knockLamp(w.lamp,c.vx/sp,c.vz/sp,sp); continue; }
     const dx=q[0], dz=q[1]; c.x+=dx*q[2]; c.z+=dz*q[2];
     const vn=c.vx*dx+c.vz*dz;
+    if(w.bld&&-vn>3) wobbleBuilding(w.bld,-dx,-dz,-vn);
     if(vn<0){ if(-vn>1.5) addDamage(c,sp); c.vx-=1.4*vn*dx; c.vz-=1.4*vn*dz; c.yawV+=(Math.random()-.5)*Math.abs(vn)*0.5;
       if(-vn>5){ c.vy+=1.5; c.rv+=(Math.random()-.5)*-vn*0.4; } }
   }
@@ -1596,6 +1638,7 @@ function chaseStep(c,dt,now){
     if(w.lamp){ if(c.v>3) knockLamp(w.lamp,Math.sin(c.h),Math.cos(c.h),c.v); continue; }
     c.x+=q[0]*q[2]; c.z+=q[1]*q[2];
     const vn=c.v*(Math.sin(c.h)*q[0]+Math.cos(c.h)*q[1]);
+    if(w.bld&&vn<-3) wobbleBuilding(w.bld,-q[0],-q[1],-vn);
     if(vn<-2){ c.v*=0.55; c.wob=Math.min(1.2,c.wob+0.5); }
   }
   for(const o of cars){ if(o===c||o.dead) continue; const dx=o.x-c.x, dz=o.z-c.z, d=Math.hypot(dx,dz);   // shove other cars out of the way
@@ -1619,14 +1662,16 @@ function collideTraffic(){
         const px=T.x+Math.sin(T.h)*off, pz=T.z+Math.cos(T.h)*off;
         let dx=px-cx, dz=pz-cz, d=Math.hypot(dx,dz); const Rr=CR+1.1;
         if(d>=Rr) continue;
-        if(c.police&&!wasFree&&state==='driving'&&bustGrace<=0){ sfx.crash(1); shake=1; gameOver(true); return; }
         if(d<1e-4){dx=1;dz=0;d=1} else {dx/=d;dz/=d}
         const pen=Rr-d;
         const pvx=Math.sin(T.h)*T.v, pvz=Math.cos(T.h)*T.v;
+        // who ran into whom? (d points from the car to the truck)
+        const policeAgg = c.police && !wasFree && (cvx*dx+cvz*dz) > -(pvx*dx+pvz*dz);
+        if(c.police&&!wasFree&&state==='driving'&&bustGrace<=0&&(policeAgg||(Math.abs(T.v)<3&&clk-(c.rammed||-9)>2.5))){ sfx.crash(1); shake=1; gameOver(true); return; }   // caught: they touched you, or you're standing still
         const into=-((pvx-cvx)*dx+(pvz-cvz)*dz);
         if(c.free){ T.x+=dx*pen*0.5; T.z+=dz*pen*0.5; } else { T.x+=dx*pen; T.z+=dz*pen; }
         if(into>0){
-          if(into>0.8){ c.byPlayer=true; addDamage(c,Math.abs(T.v)+carSpeed(c)); }
+          if(into>0.8&&!policeAgg){ c.byPlayer=true; c.rammed=clk; addDamage(c,Math.abs(T.v)+carSpeed(c)); }   // a police car ramming you doesn't hurt it
           if(Math.abs(T.v)>0.01) T.v*=1-(c.free||into>3.5?0.35:0.6)*clamp(into/Math.abs(T.v),0,1);
           if(c.free){
             c.vx+=-dx*into*0.9+(pvx-c.vx)*0.1; c.vz+=-dz*into*0.9+(pvz-c.vz)*0.1;
@@ -1820,26 +1865,13 @@ const camTarget=new THREE.Vector3(T.x,terrainH(T.x,T.z),T.z);
 let last=performance.now(), cutT=0;
 const DCX=R2, DCZ=R2, COT=1/Math.tan(PITCH);
 
-function updateCutaway(dt){
-  const k=1-Math.exp(-7*dt);
-  for(const b of boxes){
-    const rx=b.x-T.x, rz=b.z-T.z;
-    if(Math.abs(rx)>90||Math.abs(rz)>90){ if(b.f!==b.tf||b.f!==1){b.tf=1;} }
-    const along=rx*DCX+rz*DCZ, perp=Math.abs(-rx*DCZ+rz*DCX);
-    const half=(b.w+b.d)*R2/2;
-    let hide=false;
-    if(b.h>4 && perp<half+5 && along+half>0 && along-half<(b.h-3.5)*COT+3) hide=true;
-    b.tf = hide ? Math.min(1,3/b.h) : 1;
-    if(Math.abs(b.f-b.tf)>0.002){ b.f+=(b.tf-b.f)*k; setBox(b); }
-  }
-}
 
 function frame(now){
   requestAnimationFrame(frame);
   const dt=Math.min(0.05,(now-last)/1000); last=now;
   if(state!=='map'){
     crashCool=Math.max(0,crashCool-dt);
-    updateTraffic(dt,now); updateLamps(dt); updateSiren();
+    updateTraffic(dt,now); updateLamps(dt); updateSiren(); updateSway(dt);
     const moved=stepTruck(dt, state==='driving');
     if(state==='driving'){
       fuel=Math.max(0,fuel-moved*100/FUEL_RANGE);
@@ -1861,7 +1893,6 @@ function frame(now){
     const lead=new THREE.Vector3(Math.sin(T.h),0,Math.cos(T.h)).multiplyScalar(T.v*0.35);
     camTarget.lerp(new THREE.Vector3(T.x,terrainH(T.x,T.z),T.z).add(lead),1-Math.exp(-5*dt));
     shake=Math.max(0,shake-dt*3);
-    updateCutaway(dt);
     // marker animation
     if(marker.visible){
       const t=now/1000, s=1+Math.sin(t*4)*.04;
@@ -1876,6 +1907,11 @@ function frame(now){
   setEngine(dt,T.v,state==='driving'&&(keys.KeyW||keys.ArrowUp)?1:0,state!=='map');
   // reversing beeper: beep ... beep ... beep while rolling backwards
   if(state==='driving'&&T.v<-0.4){ beepT-=dt; if(beepT<=0){ beepT=0.62; if(ac()) tone(1000,AC.currentTime,.3,'square',.05,{attack:.004,hold:.27,lp:2400}); } } else beepT=0;
+  { camera.updateMatrixWorld(); const v=_pp.set(T.x,sus.base+sus.y+1.2,T.z).applyMatrix4(camera.matrixWorldInverse); holeU.uHoleD.value=-v.z;
+    const db=renderer.getDrawingBufferSize(_v2), cy=sus.base+sus.y+1.1, sh_=Math.sin(T.h), ch_=Math.cos(T.h);
+    const P=(x,z)=>{ const n=_ss.set(x,cy,z).project(camera); return [(n.x*.5+.5)*db.x,(n.y*.5+.5)*db.y]; };
+    const c0=P(T.x,T.z), f=P(T.x+sh_*4.6,T.z+ch_*4.6), r=P(T.x+ch_*2.6,T.z-sh_*2.6);      // half-length 4.6 m, half-width 2.6 m
+    holeU.uHole.value.set(c0[0],c0[1],state==='map'?0:1); holeU.uHoleA.value.set(f[0]-c0[0],f[1]-c0[1]); holeU.uHoleB.value.set(r[0]-c0[0],r[1]-c0[1]); }
   renderer.render(scene,camera);
   updateLabels(); updateHud();
   if(state==='map') drawFullMap(); else drawMini();
@@ -1886,7 +1922,7 @@ resize();
 spawnTraffic();
 newOrder();
 requestAnimationFrame(frame);
-window.__game={policeQ,activateAllPolice,dispatchPolice,endChases,knockLamp,lampRecs:()=>lampRecs,terrainH,snap:snapToRoad,nodes,blocks,boxes,colliders,pushOut,groundH,addDamage,explodeCar,respawnQ,get fuel(){return fuel},set fuel(v){fuel=v},get clk(){return clk},getEng:()=>eng,sfx,honkCar,setScreech,cars,truck,sus,T,get order(){return order},get state(){return state},keys,sites,roadDist,completeStop};
+window.__game={wobbleBuilding,swaying,policeQ,activateAllPolice,dispatchPolice,endChases,knockLamp,lampRecs:()=>lampRecs,terrainH,snap:snapToRoad,nodes,blocks,boxes,colliders,pushOut,groundH,addDamage,explodeCar,respawnQ,get fuel(){return fuel},set fuel(v){fuel=v},get clk(){return clk},getEng:()=>eng,sfx,honkCar,setScreech,cars,truck,sus,T,get order(){return order},get state(){return state},keys,sites,roadDist,completeStop};
 </script>
 </body>
 </html>
